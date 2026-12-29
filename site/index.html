@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Browser Evidence · 测试留证</title>
+<meta name="description" content="在 ego 和 Chromium 浏览器中，把点击、接口请求和异常整理成可查询的本地时间线，按需导出测试片段。">
+<meta name="theme-color" content="#f6f9ff">
+<link rel="icon" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0MCA0MCI+PHJlY3Qgd2lkdGg9IjQwIiBoZWlnaHQ9IjQwIiByeD0iMTEiIGZpbGw9IiMyNjU1ZTkiLz48cGF0aCBkPSJNMTIgMTB2MjBNMjAgMTBoOE0yMCAyMGg1TTIwIDMwaDkiIHN0cm9rZT0iI2ZmZiIgc3Ryb2tlLXdpZHRoPSIzIiBzdHJva2UtbGluZWNhcD0icm91bmQiLz48Y2lyY2xlIGN4PSIxMiIgY3k9IjIwIiByPSI1IiBmaWxsPSIjOWZmOWRjIiBzdHJva2U9IiMyNjU1ZTkiIHN0cm9rZS13aWR0aD0iMiIvPjwvc3ZnPg==" type="image/svg+xml">
+<style>
+*{box-sizing:border-box}html{--ink:#102044;--muted:#506080;--blue:#2655e9;--line:#dce4f2;color:var(--ink);font:16px/1.65 system-ui,'Microsoft YaHei',sans-serif;scroll-padding-top:22px}body,h1,h2,h3,p,ol{margin:0}a{color:inherit;text-decoration:none}a:hover,button:hover{color:var(--blue)}button{font:inherit;cursor:pointer;border:none;background:none;color:inherit;padding:0}a:focus-visible,button:focus-visible,summary:focus-visible{outline:3px solid #1984f7;outline-offset:3px}svg{width:1.15em;height:1.15em;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;stroke-width:1.8;fill:none;vertical-align:middle}.defs{position:absolute;width:0;height:0}.wrap{width:min(1140px,90%);margin:auto}.bar,nav,.brand,.repo,.actions,.primary,small,.title,.title button,.source,.detail>div,footer{display:flex;align-items:center}.bar,footer,.detail>div{justify-content:space-between}.bar{min-height:80px}.brand{font-size:19px;font-weight:750;gap:10px;letter-spacing:-.7px}nav{gap:38px;color:var(--muted);font-size:15px}.repo{border:1px solid var(--line);border-radius:12px;padding:7px 14px;gap:7px;font-weight:600;font-size:14px}
+.intro{position:relative;isolation:isolate;background:radial-gradient(ellipse at 86% 55%,#d6e4ff 0%,transparent 55%),linear-gradient(160deg,#f9fbff,#edf4ff);border-block:1px solid var(--line)}.intro:before{content:'';position:absolute;inset:0;z-index:-1;background:radial-gradient(#91a9d680 1px,transparent 1px) 0 0/18px 18px;mask-image:linear-gradient(90deg,transparent 28%,#000)}.hero{display:grid;grid-template-columns:1fr 1.03fr;gap:5%;align-items:center;padding:clamp(64px,7vw,106px) 0}.eyebrow,.kicker{color:#3051ad;font-size:14px;font-weight:650;letter-spacing:.08em}.eyebrow span{font:600 13px monospace;letter-spacing:0;border:1px solid #c9d9ff;background:#e7eeff;border-radius:6px;padding:4px 8px;margin-right:7px}h1{font-size:clamp(42px,5vw,66px);line-height:1.23;letter-spacing:-.05em;margin:26px 0 18px}em{color:var(--blue);font-style:normal}.pitch p{max-width:26em;color:var(--muted);font-size:18px;line-height:1.85}.actions{gap:27px;margin:34px 0 18px;font-weight:650}.primary{background:var(--blue);color:white;border-radius:12px;gap:10px;padding:14px 23px;box-shadow:0 6px 16px #234dc333}.primary:hover{color:white;background:#1642ce}.guide span{margin-left:5px}small{font-size:13px;color:var(--muted);gap:6px}
+.viewer{border:1px solid #cad6ee;background:white;box-shadow:0 30px 70px -26px #294b9a50,0 0 0 8px #ffffff70;border-radius:22px;padding:21px 23px;min-width:0}.title{gap:10px}.title b{font-size:18px}.title span{font-size:12px;border-radius:6px;padding:2px 7px;color:#086753;background:#dff8f0}.title button{margin-left:auto;color:var(--blue);font-size:14px;gap:5px;padding:5px}.source{margin:17px 0 11px;color:var(--muted);gap:5px;font-size:13px;border-top:1px solid var(--line);padding-top:16px}.source span{font-weight:600}.source i{margin-left:auto}i,time,code{font:13px/1.5 ui-monospace,Consolas,monospace;color:var(--muted)}.events{position:relative;isolation:isolate}.events:before{content:'';position:absolute;left:134px;top:28px;bottom:28px;width:1px;background:var(--line);z-index:-1}.events button{display:grid;align-items:center;grid-template-columns:101px 31px 1fr auto;gap:10px;width:100%;text-align:left;padding:10px 7px;border:1px solid transparent;border-radius:10px;font-size:14px}.events button:hover{background:#f6f8ff}.events button[aria-pressed=true]{border-color:#adc1ff;background:#eff4ff}.events span{display:grid;place-items:center;border-radius:50%;height:31px;background:#e7f0ff;color:var(--blue)}.events .warn span{color:#bc4530;background:#ffebe4}.warn b{color:#ad381f}.detail{background:#102044;color:#fff;padding:16px 18px;border-radius:13px;font-size:14px;margin-top:14px;min-height:117px}.detail p{color:#d4ddf2;font-size:13px;line-height:1.8;margin-top:7px}.detail code{color:#99f3d9}
+.section{padding:76px 0}h2{font-size:clamp(28px,3vw,40px);letter-spacing:-.04em;margin:7px 0 35px}.steps,.cols{display:grid;grid-template-columns:repeat(3,1fr);gap:5%;list-style:none;padding:0}.steps{counter-reset:step}.steps li:before{counter-increment:step;content:'0' counter(step);font:600 15px monospace;color:var(--blue);display:block;border-top:2px solid #bcd1ff;padding:20px 0 14px}.steps strong,h3{font-size:19px}.section p{font-size:15px;color:var(--muted);margin:9px 0;line-height:1.9}.section a{color:var(--blue);text-decoration:underline}details{border-block:1px solid var(--line);margin-top:32px;padding:18px 0}summary{font-weight:600;cursor:pointer}.privacy{background:#f3f7ff}footer{padding:30px 0;font-size:14px}footer .brand{font-size:16px}
+@media(max-width:980px){.hero{grid-template-columns:1fr;gap:48px;max-width:610px}.pitch p{max-width:30em}nav{gap:19px}.steps,.cols{gap:3%}}
+@media(max-width:740px){.bar{flex-wrap:wrap;padding:15px 0;row-gap:12px}.brand{font-size:17px}.repo{padding:5px 9px}nav{order:3;width:100%;justify-content:space-between;font-size:14px}.hero{padding:48px 0}.steps,.cols{grid-template-columns:1fr;gap:22px}.section{padding:48px 0}.pitch p{font-size:16px}.actions{gap:20px;font-size:15px}.primary{padding:13px 17px}.viewer{padding:16px 11px}.events button{grid-template-columns:83px 25px 1fr auto;gap:5px;padding:10px 2px;font-size:13px}.events span{height:25px}.events:before{left:103px}time,i{font-size:11px}.detail{padding:14px}.section h2{margin-bottom:22px}}
+@media(max-width:380px){.events button{grid-template-columns:83px 25px 1fr}.events i{display:none}h1{font-size:37px}.brand{font-size:15px}.actions{gap:13px;font-size:14px}}
+
+footer{gap:16px;flex-wrap:wrap}footer .credit{font-size:13px;color:var(--muted)}
+</style>
+
+</head>
+<body>
+<svg aria-hidden="true" class="defs" xmlns="http://www.w3.org/2000/svg">
+<symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></symbol>
+<symbol id="arrow" viewBox="0 0 24 24"><path d="M6 18 18 6M6 6h12v12"/></symbol>
+<symbol id="pointer" viewBox="0 0 24 24"><path d="M4 4l16 7-7 2-2 7z"/></symbol>
+<symbol id="api" viewBox="0 0 24 24"><path d="M6 7h15l-4-4M18 17H3l4 4"/></symbol>
+<symbol id="alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v6m0 3v.25"/></symbol>
+<symbol id="lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/></symbol>
+<symbol id="replay" viewBox="0 0 24 24"><path d="M3 4v6h6M4 9a8.5 8.5 0 1 1 1 9"/></symbol>
+</svg>
+<header id="top"><div class="wrap bar">
+<a class="brand" href="#top"><img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0MCA0MCI+PHJlY3Qgd2lkdGg9IjQwIiBoZWlnaHQ9IjQwIiByeD0iMTEiIGZpbGw9IiMyNjU1ZTkiLz48cGF0aCBkPSJNMTIgMTB2MjBNMjAgMTBoOE0yMCAyMGg1TTIwIDMwaDkiIHN0cm9rZT0iI2ZmZiIgc3Ryb2tlLXdpZHRoPSIzIiBzdHJva2UtbGluZWNhcD0icm91bmQiLz48Y2lyY2xlIGN4PSIxMiIgY3k9IjIwIiByPSI1IiBmaWxsPSIjOWZmOWRjIiBzdHJva2U9IiMyNjU1ZTkiIHN0cm9rZS13aWR0aD0iMiIvPjwvc3ZnPg==" alt="" width="35" height="35">Browser Evidence</a>
+<nav aria-label="主导航"><a href="#demo">复盘演示</a><a href="#install">安装指南</a><a href="#privacy">隐私说明</a></nav>
+<a class="repo" href="https://github.com/lan257/browser-evidence">GitHub <svg><use href="#arrow"/></svg></a>
+</div></header>
+<main>
+<section class="intro"><div class="wrap hero">
+<div class="pitch">
+<div class="eyebrow"><span>v1.2.0</span> 浏览器扩展 · 测试留证</div>
+<h1>一次点击之后，<br><em>发生了什么？</em></h1>
+<p>把页面操作、接口请求和异常排在同一条时间线上。复现问题时，选出相关的几秒钟，分享给开发同事。</p>
+<div class="actions"><a class="primary" href="https://github.com/lan257/browser-evidence/releases/latest/download/browser-evidence.zip"><svg><use href="#download"/></svg>下载扩展 ZIP</a><a class="guide" href="#install">如何安装 <span>↓</span></a></div>
+<small><svg><use href="#lock"/></svg>记录保存在本机 · 默认保留 24 小时</small>
+</div>
+<section class="viewer" id="demo" aria-label="交互演示，数据均为虚构">
+<div class="title"><b>会话复盘</b><span>模拟数据</span><button id="play" type="button"><svg><use href="#replay"/></svg>重播</button></div>
+<div class="source"><span>示例商城</span> / 订单详情 <i>00:00.820</i></div>
+<div class="events" aria-label="选择事件查看详情">
+<button type="button" aria-pressed="false"><time>10:24:16.000</time><span><svg><use href="#pointer"/></svg></span><b>点击「保存」</b><i>按钮</i></button>
+<button type="button" aria-pressed="false"><time>10:24:16.020</time><span><svg><use href="#api"/></svg></span><b>POST 请求</b><i>#12</i></button>
+<button type="button" aria-pressed="true" class="warn"><time>10:24:16.780</time><span><svg><use href="#api"/></svg></span><b>HTTP 500</b><i>760 ms</i></button>
+<button type="button" aria-pressed="false" class="warn"><time>10:24:16.820</time><span><svg><use href="#alert"/></svg></span><b>页面错误提示</b><i>告警</i></button>
+</div>
+<div class="detail" aria-live="polite"><div><strong id="subject">响应详情</strong><code id="ref">POST · #12</code></div><p id="note">服务器返回 500，请求耗时 760 毫秒。可按时间与请求编号核对前后事件。</p></div>
+</section>
+</div></section>
+<section id="install" class="wrap section"><div class="kicker">快速开始</div><h2>从安装到第一次复盘</h2>
+<ol class="steps"><li><strong>解压扩展包</strong><p>下载 ZIP 并解压到固定位置。打开 ego 或兼容 Chromium 浏览器的扩展管理页，启用开发者模式。</p></li>
+<li><strong>加载并开始记录</strong><p>点击「加载已解压的扩展程序」，选择 <code>extension</code> 文件夹。回到测试页，打开扩展，确认站点并按需启用请求概况，点击开始。</p></li>
+<li><strong>标记并导出片段</strong><p>复现问题后标记现场，结束记录。在复盘中选定时间范围，预览内容，确认适合分享后再导出 JSON。</p></li></ol>
+<details><summary>如何更新已安装的扩展？</summary><p>解压版需要手动更新。通过扩展检查版本或查看 <a href="https://github.com/lan257/browser-evidence/releases/latest">GitHub 最新版本</a>，先结束记录并保存需要的片段，再用新版替换原目录中的扩展文件，在扩展管理页点击「重新加载」。</p><p>签名版的自动更新取决于浏览器和管理策略。部分浏览器会限制商店外安装，请使用你所在环境允许的安装方式。</p></details>
+</section>
+<section class="privacy" id="privacy"><div class="wrap section"><div class="kicker">隐私与边界</div><h2>开始记录前，先选好范围</h2>
+<div class="cols"><article><h3>仅在授权页记录</h3><p>会话限于当前授权标签页及站点，跨站后停止。默认不录制画面。网络概况针对顶层页面的部分 fetch 和 XHR 请求，刷新、子框架或后台任务可能造成遗漏。</p></article>
+<article><h3>详细快照默认关闭</h3><p>开启后可能包含页面信息、脱敏路径、告警、普通输入值、右键行文本和网站存储。即使屏蔽了可识别的凭据，仍可能留下个人或业务信息。请优先用虚构数据测试。</p></article>
+<article><h3>分享前手动审阅</h3><p>会话从开始起在本机保留 24 小时。导出文件及复制的片段由你自行保管，不会随会话过期。相邻事件只表示时间顺序，不能单独证明因果关系。</p></article></div>
+</div></section>
+</main>
+<footer class="wrap"><a class="brand" href="#top"><img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0MCA0MCI+PHJlY3Qgd2lkdGg9IjQwIiBoZWlnaHQ9IjQwIiByeD0iMTEiIGZpbGw9IiMyNjU1ZTkiLz48cGF0aCBkPSJNMTIgMTB2MjBNMjAgMTBoOE0yMCAyMGg1TTIwIDMwaDkiIHN0cm9rZT0iI2ZmZiIgc3Ryb2tlLXdpZHRoPSIzIiBzdHJva2UtbGluZWNhcD0icm91bmQiLz48Y2lyY2xlIGN4PSIxMiIgY3k9IjIwIiByPSI1IiBmaWxsPSIjOWZmOWRjIiBzdHJva2U9IiMyNjU1ZTkiIHN0cm9rZS13aWR0aD0iMiIvPjwvc3ZnPg==" width="26" height="26" alt="">Browser Evidence</a><a href="https://github.com/lan257/browser-evidence/issues">反馈问题 <svg><use href="#arrow"/></svg></a><a class="credit" href="https://app.zephinity.xyz/#">感谢本站提供托管服务</a></footer>
+<script>
+const items = [...document.querySelectorAll('.events button')];
+const playback = document.querySelector('#play');
+const details = [
+  ['操作详情', 'X 428 · Y 316', '用户在订单详情页点击了「保存」。开启详细快照后，可以查看点击坐标及控件信息。'],
+  ['请求详情', 'POST · #12', '点击后 20 毫秒发出了请求。请求编号可以帮助你在并发操作中找到对应响应。'],
+  ['响应详情', 'POST · #12', '服务器返回 500，请求耗时 760 毫秒。可按时间与请求编号核对前后事件。'],
+  ['告警详情', '+40 ms', '响应返回 40 毫秒后，页面出现错误提示。可以把这段时间线发给同事继续排查。']
+];
+let timer;
+function select(index) {
+  clearTimeout(timer);
+  items.forEach((item, i) => item.setAttribute('aria-pressed', String(i === index)));
+  ['subject', 'ref', 'note'].forEach((id, i) => { document.getElementById(id).textContent = details[index][i]; });
+}
+items.forEach((item, i) => item.addEventListener('click', () => select(i)));
+function replay(i) {
+  select(i);
+  if (i < items.length - 1) timer = setTimeout(() => replay(i + 1), 1450);
+}
+playback.addEventListener('click', () => replay(0));
+
+</script></body></html>

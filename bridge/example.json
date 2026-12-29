@@ -1,0 +1,13 @@
+{
+  "id": "00000000-0000-4000-8000-000000000001",
+  "site": "项目-00000001",
+  "network": true,
+  "start": 1700000000000,
+  "end": 1700000001000,
+  "events": [
+    {"n":1,"t":1700000000100,"type":"click","role":"button","label":"保存"},
+    {"n":2,"t":1700000000110,"type":"request","req":1,"method":"POST","path":"/api/users/:id","route":"/dashboard","title":"Dashboard"},
+    {"n":3,"t":1700000000200,"type":"response","req":1,"status":500,"ms":90},
+    {"n":4,"t":1700000000220,"type":"notice","level":"error","route":"/dashboard","title":"Dashboard"}
+  ]
+}

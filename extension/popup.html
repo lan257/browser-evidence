@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Browser Evidence · 测试留证</title>
+  <link rel="stylesheet" href="popup.css">
+  <script src="popup.js" defer></script>
+</head>
+<body>
+  <header>
+    <div class="row">
+      <svg aria-hidden="true" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="2" width="20" height="20" rx="6"/><path d="M5 13h4l2-6 3 10 2-4h3"/></svg>
+      <h1>Browser Evidence</h1><span class="tag">测试留证</span><span id="status" role="status">正在连接</span>
+    </div>
+    <div id="scope" dir="ltr">读取当前站点…</div>
+    <div id="health"></div>
+  </header>
+  <main>
+    <div id="notice" role="alert" hidden></div>
+    <section id="setup">
+      <div class="row"><h2>采集范围</h2><small>当前标签页 · 跨站即停 · 本机保留 24 小时</small></div>
+      <label><input id="network" type="checkbox" checked>记录请求概况</label>
+      <label><input id="business" type="checkbox">读取业务码 <small>code 200 成功，210 未知，其他数值失败</small></label>
+      <label><input id="snapshot" type="checkbox">详细快照 <small>包含输入、右键行、页面存储、页面与接口路径、告警类型</small></label>
+      <p id="snapshotNote" class="caution" hidden>请只在获准的测试页面开启。即使已屏蔽常见凭据，输入内容、行文本和站点存储仍可能含个人或业务数据。路径和标题会简化，过长内容会截断。</p>
+      <p>不保存画面、请求头、查询串及报文正文。</p>
+      <button class="primary" id="start" disabled>开始记录</button>
+    </section>
+    <section class="row controls" id="controls" hidden>
+      <button class="primary" id="mark">⚑ 标记问题</button><button id="pause">暂停</button><button id="resume" hidden>恢复</button><button class="danger" id="stop">结束记录</button>
+    </section>
+    <section class="review">
+      <div class="row"><h2>本机复盘</h2><select id="history" aria-label="按开始时间选择会话"></select><button class="danger" id="clear" disabled>清除</button></div>
+      <div id="empty">开始记录后，可在这里查看操作、请求和异常。</div>
+      <div id="detail" hidden>
+        <div id="meta"></div>
+        <div class="row filters"><label>从 <input type="datetime-local" id="from" step="0.001"></label><label>至 <input type="datetime-local" id="to" step="0.001"></label></div>
+        <div class="row"><select id="marks" aria-label="按标记定位前后各三条事件"></select><button id="reset">全部时段</button><small id="count"></small></div>
+        <div id="summary"></div>
+        <ol aria-label="事件时间线" id="timeline" tabindex="0"></ol>
+        <button id="preview">预览所选片段</button>
+        <div id="export" hidden>
+          <p class="caution">共享前请核对完整 JSON，尤其是输入、行文本和站点存储。导出的副本不会随本机记录到期而清除。</p>
+          <textarea aria-label="记录片段预览" id="packet" rows="6" readonly></textarea>
+          <div class="row"><button class="primary" id="copy">复制片段</button><button id="saveFile">保存 JSON</button><button id="cancel">收起</button><small id="result" role="status"></small></div>
+        </div>
+      </div>
+    </section>
+    <footer>
+      <div class="row"><small id="usage"></small><small id="version"></small><button id="checkUpdate">检查更新</button><a target="_blank" rel="noopener noreferrer" href="https://github.com/lan257/browser-evidence/releases/latest">发布页 ↗</a></div>
+      <p id="updateResult" role="status"></p>
+    </footer>
+  </main>
+</body>
+</html>

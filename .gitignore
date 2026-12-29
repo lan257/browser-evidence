@@ -1,0 +1,10 @@
+dist/
+*.pem
+*.key
+.env*
+node_modules/
+*.log
+*.crx
+*.zip
+test-output/
+.DS_Store
