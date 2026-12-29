@@ -41,6 +41,26 @@ assert.equal(request.route,'/orders/:id');
 assert.equal(alert.level,'error');
 assert.equal(run('invalid-notice',{...sample,events:[{...sample.events[3],level:'DO-NOT-EXPORT'}]}).status,1);
 console.log('PASS private route, title and notice sanitization');
-const many={...sample,events:Array.from({length:1000},(_,i)=>({...sample.events[2],n:i+1,t:sample.start+i}))};
-assert.equal(run('too-many',{...sample,events:[...many.events,{...sample.events[2],n:1001,t:sample.end}]}).status,1);
-const bulk=run('bulk',many);assert.equal(bulk.status,0,bulk.stderr);assert.deepEqual(JSON.parse(bulk.stdout),many);console.log('PASS 1000 events');
+const many={...sample,events:Array.from({length:1397},(_,i)=>({...sample.events[2],n:i+1,t:sample.start+Math.floor(i/2)}))};
+const bulk=run('bulk',many);assert.equal(bulk.status,0,bulk.stderr);assert.deepEqual(JSON.parse(bulk.stdout),many);
+function query(data,...args){
+  const res=run('pages',data,args.map(a=>['tools/call',{...call,arguments:a}]));
+  assert.equal(res.status,0,res.stderr);
+  return res.stdout.trim().split('\n').map(line=>{const item=JSON.parse(line);return item.error || JSON.parse(item.result.content[0].text)});
+}
+const pages=query(many,{},{offset:500},{offset:1000},{offset:1397},{offset:1,limit:1000});
+assert.deepEqual(pages.map(p=>p.nextOffset),[500,1000,null,null,1001]);
+assert.deepEqual(pages.slice(0,3).flatMap(p=>p.events),many.events);
+assert.equal(pages[3].events.length,0);
+assert(pages.every(p=>p.total===1397));
+assert(query(sample,{offset:-1},{offset:0.1},{limit:0},{limit:1001},{anomaliesOnly:1},{path:'another.json'}).every(x=>x.code===-32601));
+const diagnostics={...sample,events:[...sample.events,
+  {type:'response',n:5,t:sample.end,req:2,status:200,business:'失败',code:409,hint:'服务异常'},
+  {type:'error',n:6,t:sample.end,column:4,hint:'DO-NOT-EXPORT',frames:[{source:'/api/orders/DO-NOT-EXPORT',line:3,column:4}]},
+  {type:'gap',n:7,t:sample.end},{type:'request',n:8,t:sample.end,req:3}]};
+const [issues]=query(diagnostics,{anomaliesOnly:true});
+assert.deepEqual(issues.events.map(e=>e.n),[3,4,5,6,7,8]);
+assert.equal(issues.events[2].code,409);assert.equal(issues.events[2].hint,'服务异常');
+assert.equal(issues.events[3].frames[0].source,'/api/orders/:id');
+assert(!JSON.stringify(issues).includes('DO-NOT-EXPORT'));
+console.log('PASS 1397 events, pagination, anomaly filter, query safety and diagnostic masking');

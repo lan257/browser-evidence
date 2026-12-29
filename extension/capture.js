@@ -5,6 +5,8 @@
   // Unknown path components may be user names, credentials or IDs, even if alphabetic.
   const words = new Set(('api v1 v2 v3 v4 home dashboard index login logout sign-in register welcome profile account accounts settings preferences admin system user users role roles menu menus department departments group groups permissions permission projects project workspace workspaces team teams tasks task job jobs orders order products product cart items item categories category reports report analysis analytics chart charts graph data table tables file files folder folders documents document messages message notifications notification status health server assets list detail details view search query filter get post add new create edit update delete remove save submit cancel check validate upload download export import preview open close start stop run batch refresh reset sync logs log history page pages count stats summary recent errors error test demo slow fast fail').split(' '));
   const titles = new Set(('Home Dashboard Login Register Settings Profile Account Users Orders Projects Tasks Search Reports Error Details Editor 首页 登录 注册 控制台 工作台 仪表盘 设置 个人中心 用户管理 角色管理 任务管理 任务列表 任务详情 订单列表 订单详情 数据导入 数据管理 数据查询 数据分析 系统管理 文件管理 查询 列表 详情 编辑 报表 搜索 错误').split(' '));
+  for (const w of 'dept depts dict type types config monitor operlog logininfor authuser changerole changestatus datascopes datascope allocatedlist unallocatedlist authorize revoke assign permission roles status clean cleaning template templates mapping validation validate inspect inspection verify tags tag labels label statistics tools tools logs operation audit structure manage management category categorylist relations canvas node nodes edge edges network graph charts upload download jobs progress result results index.js app.js main.js runtime.js vendor.js bundle.js assets static scripts js dist build'.split(' ')) words.add(w);
+  for (const t of '菜单管理 部门管理 岗位管理 日志管理 操作日志 登录日志 参数设置 字典管理 数据清洗 手动清洗 自动清洗 清洗模板 数据检验 数据标签 可视分析 常用工具'.split(' ')) titles.add(t);
   function routeTemplate(path) {
     if (typeof path !== 'string' || !path.startsWith('/')) return '/:id';
     if (path === '/:external') return path;
@@ -25,8 +27,49 @@
     }
     return credential(raw) ? '[已屏蔽]' : raw;
   }
+  // Never retain the underlying messages, script URLs or function names.
+  const hints = [
+    ['权限不足', /权限不足|无权|没有权限|禁止访问|forbidden|permission denied|access denied/i],
+    ['登录失效', /未登录|重新登录|登录过期|会话过期|unauthorized|session expired/i],
+    ['存在关联数据', /有关联|已关联|存在子|包含子|已被使用|正在使用|已分配|有关联数据|foreign key|in use/i],
+    ['禁止删除', /不能删除|不允许删除|禁止删除|无法删除|cannot delete/i],
+    ['重复数据', /已存在|重复|duplicate|already exists/i],
+    ['缺少必填项', /必填|不能为空|请选择|请输入|required field|is required/i],
+    ['格式错误', /格式错误|格式不正确|格式有误|invalid format/i],
+    ['没有数据', /无数据|暂无数据|未找到|不存在|no data|not found/i],
+    ['请求超时', /超时|timeout|timed out/i],
+    ['网络异常', /网络异常|网络错误|网络连接失败|network error|failed to fetch/i],
+    ['空值访问', /cannot read propert(?:y|ies) of (?:undefined|null)|null reference/i],
+    ['函数不存在', /is not a function/i],
+    ['变量未定义', /is not defined/i],
+    ['解析失败', /解析失败|unexpected token|invalid json/i],
+    ['服务异常', /服务器错误|服务异常|internal server error/i]
+  ];
+  const allowedHints = new Set(hints.map(([key]) => key));
+  const classify = text => typeof text === 'string' ? hints.find(([,re]) => re.test(text.slice(0,512)))?.[0] : undefined;
+  const position = n => Number.isSafeInteger(n) && n > 0 && n < 1e9;
+  function diagnostics(e) {
+    const out = {};
+    if (!['error','notice','response'].includes(e?.type)) return out;
+    if (e.type === 'response') {
+      if (e.status !== 200 || !Number.isSafeInteger(e.code) || Math.abs(e.code) > 99999) return out;
+      out.code = e.code;
+      if (e.business !== '失败') return out;
+    }
+    if (allowedHints.has(e.hint)) out.hint = e.hint;
+    if (e.type === 'error') {
+      if (position(e.column)) out.column = e.column;
+      const frames = [];
+      if (Array.isArray(e.frames)) for (const f of e.frames.slice(0,3)) {
+        if (position(f?.line) && position(f.column) && typeof f.source === 'string' && f.source.length <= 256)
+          frames.push({source:routeTemplate(f.source), line:f.line, column:f.column});
+      }
+      if (frames.length) out.frames = frames;
+    }
+    return out;
+  }
   if (typeof document === 'undefined') {
-    globalThis.evidencePolicy = Object.freeze({routeTemplate, titleTemplate, fieldPattern, safeValue, credential});
+    globalThis.evidencePolicy = Object.freeze({routeTemplate, titleTemplate, fieldPattern, safeValue, credential, diagnostics});
     return;
   }
   const actions = new Set(['保存', '查询', '提交', '取消', '导入', '导出', '确定', '下一步']);
@@ -40,6 +83,28 @@
       const url = new URL(input instanceof Request ? input.url : input, document.baseURI);
       return url.origin === location.origin ? routeTemplate(url.pathname) : '/:external';
     } catch { return '/:id'; }
+  }
+  function exception(error, event, snapshot) {
+    const output = {type:'error', kind:'Error', line:event?.lineno};
+    try {
+      output.kind = kind(error?.name);
+      if (!snapshot) return output;
+      const frames = [];
+      if (event?.filename && position(event.lineno) && position(event.colno))
+        frames.push({source:requestPath(event.filename), line:event.lineno, column:event.colno});
+      const stack = error?.stack;
+      if (typeof stack === 'string') for (const entry of stack.slice(0,8192).split('\n',12)) {
+        const m = /^\s*at\s+(?:[^()]*\()?((?:https?):\/\/\S+?):(\d{1,9}):(\d{1,9})\)?\s*$/.exec(entry);
+        if (!m) continue;
+        const frame = {source:requestPath(m[1]),line:Number(m[2]),column:Number(m[3])};
+        if (!frames.some(f => f.source === frame.source && f.line === frame.line && f.column === frame.column)) frames.push(frame);
+        if (frames.length === 3) break;
+      }
+      const hint = classify(typeof error === 'string' ? error : error?.message ?? event?.message);
+      output.line ||= frames[0]?.line;
+      Object.assign(output, diagnostics({type:'error',hint,frames,column:event?.colno || frames[0]?.column}));
+    } catch { /* Hostile error getters must not break the listener. */ }
+    return output;
   }
   function pageContext() {
     const path = /^#!?\//.test(location.hash) ? location.hash.replace(/^#!/, '#').slice(1) : location.pathname;
@@ -62,19 +127,24 @@
       const tags = String(el.className) + ' ' + el.textContent.slice(0, 256);
       const level = /error|danger|failed|failure|错误|失败|异常/i.test(tags) || el.querySelector('.ant-message-error,.ant-notification-notice-error') ? 'error' :
         /warn|警告|注意/i.test(tags) || el.querySelector('.ant-message-warning,.ant-notification-notice-warning') ? 'warning' : null;
-      if (level && seen.get(el) !== level) send({type:'notice', level});
-      seen.set(el, level);
+      const hint = level ? classify(tags) : undefined;
+      const key = level + ':' + (hint || '');
+      if (level && seen.get(el) !== key) send({type:'notice', level, ...(hint ? {hint} : {})});
+      seen.set(el, key);
     }
     const observer = new MutationObserver(records => {
+      const candidates = new Set();
       for (const record of records) {
         const target = record.target.nodeType === 1 ? record.target : record.target.parentElement;
-        inspect(target?.closest(selector));
+        const container = target?.closest(selector);
+        if (container) candidates.add(container);
         for (const node of record.addedNodes) {
-          if (node.nodeType !== 1) continue;
-          if (node.matches(selector)) inspect(node);
-          node.querySelectorAll(selector).forEach(inspect);
+          if (node.nodeType !== 1 || !node.isConnected) continue;
+          if (node.matches(selector)) candidates.add(node);
+          if (node.childElementCount) node.querySelectorAll(selector).forEach(el => candidates.add(el));
         }
       }
+      candidates.forEach(inspect);
     });
     observer.observe(document, {subtree:true, childList:true, characterData:true, attributes:true, attributeFilter:['role','aria-hidden','hidden','class']});
     signal.addEventListener('abort', () => { clearInterval(timer); observer.disconnect(); }, {once:true});
@@ -197,7 +267,13 @@
     return {type:'key', key, ...(e.ctrlKey ? {ctrl:true} : {}), ...(e.altKey ? {alt:true} : {}), ...(e.shiftKey ? {shift:true} : {}), ...(e.metaKey ? {meta:true} : {})};
   }
   // Only inspect small, explicitly opted-in JSON. Never read the request body.
-  async function inspect(response, signal) {
+  function classifyBusiness(json, snapshot) {
+    const code = json?.code, business = outcome(code);
+    if (!snapshot) return {business};
+    const hint = business === '失败' ? classify(json?.msg) || classify(json?.message) : undefined;
+    return {business, ...diagnostics({type:'response',status:200,code,business,hint})};
+  }
+  async function inspect(response, signal, snapshot) {
     if (!mime.test(response.headers.get('content-type') || '') || !response.body ||
         Number(response.headers.get('content-length')) > limit) return '未知';
     const reader = response.clone().body.getReader();
@@ -209,7 +285,7 @@
       let length = 0, text = '';
       while (!signal.aborted) {
         const {done, value} = await reader.read();
-        if (done) return outcome(JSON.parse(text + decoder.decode())?.code);
+        if (done) return classifyBusiness(JSON.parse(text + decoder.decode()), snapshot);
         length += value.byteLength;
         if (length > limit) { cancel(); break; }
         text += decoder.decode(value, {stream:true});
@@ -247,7 +323,7 @@
       const req = ++serial, start = performance.now();
       send({type:'request', req, method:safeMethod(method), ...(snapshot ? {path:requestPath(url)} : {})});
       return (status, result='未知', failure) => send({type:'response', req, status,
-        ms:Math.max(0, Math.round(performance.now() - start)), business:result,
+        ms:Math.max(0, Math.round(performance.now() - start)), ...(typeof result === 'object' ? result : {business:'未知'}),
         ...(failure ? {kind:kind(failure)} : {})});
     };
     const prevFetch = window.fetch, proto = XMLHttpRequest.prototype;
@@ -260,8 +336,8 @@
       try { result = Reflect.apply(prevFetch, this, args); }
       catch (e) { finish(0, '未知', 'NetworkError'); throw e; }
       return result.then(response => {
-        if (business === true && response.ok && !signal.aborted) {
-          inspect(response, signal).then(code => finish(response.status, code), () => finish(response.status));
+        if (business === true && response.status === 200 && !signal.aborted) {
+          inspect(response, signal, snapshot).then(result => finish(response.status, result), () => finish(response.status));
         } else finish(response.status);
         return response;
       }, e => {
@@ -283,12 +359,12 @@
       const done = event => {
         clean();
         let result = '未知';
-        if (business === true && this.status >= 200 && this.status < 300) {
+        if (business === true && this.status === 200) {
           try {
-            if (mime.test(this.getResponseHeader('content-type') || '')) {
-              if (this.responseType === 'json') result = outcome(this.response?.code);
+            if (mime.test(this.getResponseHeader('content-type') || '') && !(Number(this.getResponseHeader('content-length')) > limit)) {
+              if (this.responseType === 'json') result = classifyBusiness(this.response, snapshot);
               else if ((!this.responseType || this.responseType === 'text') && this.responseText.length <= limit)
-                result = outcome(JSON.parse(this.responseText)?.code);
+                result = classifyBusiness(JSON.parse(this.responseText), snapshot);
             }
           } catch { /* Non-JSON body or unavailable response. */ }
         }
@@ -335,9 +411,9 @@
         send(withStore({type:'contextmenu', snap:true, button:e.button, ...control(e.target, true), ...point(e), ...(row ? {row} : {})}));
       }, options);
       window.addEventListener('error', e => {
-        if (e instanceof ErrorEvent) send({type:'error', kind:kind(e.error?.name), line:e.lineno});
+        if (e instanceof ErrorEvent) send(exception(e.error, e, snapshot));
       }, options);
-      window.addEventListener('unhandledrejection', e => send({type:'error', kind:kind(e.reason?.name)}), options);
+      window.addEventListener('unhandledrejection', e => send(exception(e.reason, undefined, snapshot)), options);
       window.addEventListener('pagehide', window.__evidenceStop, options);
       if (network) {
         if (typeof prevFetch !== 'function') throw Error('fetch unavailable');

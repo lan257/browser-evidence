@@ -142,7 +142,7 @@ async function attach(live,s) {
   live.anchor={perf,wall:Math.round((before+after)/2)}
 }
 async function badge(text){await api.action.setBadgeText({text}).catch(()=>{})}
-async function handle(m,sender={}) {
+async function handle(m,sender={},events) {
   let {sessions=[],last=0}=await local.get(['sessions','last'])
   let {live,error=''}=await temporary.get(['live','error'])
   const op=m.op, now=Date.now()
@@ -179,12 +179,13 @@ async function handle(m,sender={}) {
     else if(live){
       const s=current()
       if(op==='event'&&!live.paused && sender.tab?.id===live.tab && sender.documentId===live.doc && sender.origin===live.origin && sender.frameId===0 && m.token===live.token){
-        const e=accept(m.event,live,s)
-        if(e){
+        for (const event of events) {
+          const e=accept(event,live,s)
+          if (!e) continue
           // Never trust an absolute page epoch; anchor the page's monotonic performance clock instead.
           const previous=s.events.at(-1)?.t??s.start,received=Date.now()
           let when=received
-          const perf=m.event?.perf
+          const perf=event?.perf
           if(Number.isFinite(perf)){
             let anchor=live.anchor
             if(!anchor||!Number.isFinite(anchor.perf)||!Number.isFinite(anchor.wall))anchor=live.anchor={perf,wall:received}
@@ -196,9 +197,10 @@ async function handle(m,sender={}) {
               else when=Math.max(previous,Math.min(received,estimate))
             }
           }
-          if(s.snapshot && typeof m.event.route==='string') {
-            e.route=routeTemplate(m.event.route)
-            e.title=titleTemplate(m.event.title)
+          if (s.snapshot && (e.type !== 'response' || s.business)) Object.assign(e, globalThis.evidencePolicy.diagnostics(event))
+          if(s.snapshot && typeof event.route==='string') {
+            e.route=routeTemplate(event.route)
+            e.title=titleTemplate(event.title)
           }
           append(s,e.type,e,when);dirty=true
         }
@@ -224,7 +226,27 @@ async function handle(m,sender={}) {
   }
 }
 let chain=Promise.resolve()
-function queue(m,sender){const next=chain.then(()=>handle(m,sender));chain=next.catch(()=>{});return next}
+// Coalesce only pending events from the same authorized document. Commands,
+// navigation and a running batch are barriers. All replies follow persistence.
+let pendingBatch
+function queue(m,sender){
+  const batch=pendingBatch
+  if(m.op==='event' && batch && batch.events.length<32 && batch.token===m.token &&
+      batch.sender.tab?.id===sender.tab?.id && batch.sender.documentId===sender.documentId &&
+      batch.sender.origin===sender.origin && batch.sender.frameId===sender.frameId){
+    batch.events.push(m.event)
+    return batch.promise
+  }
+  const item=m.op==='event'?{sender,token:m.token,events:[m.event]}:undefined
+  pendingBatch=item
+  const next=chain.then(()=>{
+    if(pendingBatch===item)pendingBatch=undefined
+    return handle(m,sender,item?.events)
+  })
+  if(item)item.promise=next
+  chain=next.catch(()=>{})
+  return next
+}
 api.runtime.onMessage.addListener((m,sender,reply)=>{
   const event=m?.op==='event'
   if(!event && (sender.url!==api.runtime.getURL('popup.html') || !['state','start','pause','resume','stop','clear','mark'].includes(m?.op)))return
@@ -236,5 +258,6 @@ api.tabs.onReplaced.addListener((_,tab)=>queue({op:'removed',tab}))
 api.permissions.onRemoved.addListener(()=>queue({op:'revoke'}))
 api.alarms.onAlarm.addListener(()=>queue({op:'state'}))
 api.runtime.onStartup.addListener(()=>queue({op:'state'}))
+api.runtime.onInstalled.addListener(()=>queue({op:'state'}))
 api.alarms.create('expiry',{periodInMinutes:1})
 local.setAccessLevel({accessLevel:'TRUSTED_CONTEXTS'})

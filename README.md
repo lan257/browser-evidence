@@ -23,7 +23,10 @@
 
 ## 更新
 
-- **解压版** 先结束并导出所需记录，下载新版替换原目录，重新加载扩展并刷新页面。改变目录或安装方式可能改变扩展 ID。
+- **Windows 解压版** 从 1.3.0 起，结束录制后点「检查更新」，发现新版时点「立即更新」。在完成前保持弹窗打开，再次打开确认版本。检查仅访问 GitHub 发行信息，失败时可由本机助手核验签名包。不会发送录制数据。
+- 首次安装助手需要 Windows、Node.js 22.15+ 及本仓库同版本源码。打开浏览器扩展管理页复制扩展 ID，在源码根目录运行 `node scripts/setup.mjs "解压安装的 extension 文件夹绝对路径" 扩展ID`。它在当前用户下为 Chromium 和 Chrome 注册 Native Messaging 主机，仅接受这个 ID 的检查和升级请求，不设后台服务和计划任务。助手安装于 `%LOCALAPPDATA%\BrowserEvidence\Updater`。只允许一个独立解压目录，不能直接使用 Git 工作区。
+- 更新助手只接受固定发布者签名的 CRX3 和确认过的目标版本，原目录保存在同级 `.backup` 目录。需要回退时执行 `node scripts/update.mjs "安装目录" --rollback` 再重新加载。未配置助手或旧版本可下载 ZIP 替换原目录并重新加载。浏览器可能要求批准本机通信权限。
+- **长会话** 预览和保存没有 1,000 条限制。桥接文件上限 64 MiB。MCP 参数 `offset` 从 0 开始，`limit` 默认 500，最多 1000，`anomaliesOnly` 只看异常。使用 `nextOffset` 继续阅读。
 - **签名版** 支持自托管 CRX3 的浏览器或受管环境可使用发布页的 `browser-evidence.crx`。扩展 ID 为 `hcmjaopfinfbhakndodojokkckoaaeod`，更新源为 `https://github.com/lan257/browser-evidence/releases/latest/download/updates.xml`。由浏览器决定检查、验证和安装时机。常规 Windows Chrome 对商店外安装有限制。请遵守浏览器和组织策略。
 
 ## 本地开发

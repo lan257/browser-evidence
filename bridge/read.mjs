@@ -42,16 +42,16 @@ function safeStore(store) {
 function reviewed(file) {
   check(file && file.endsWith('.json') && !/^[\\/]{2}/.test(file), '用法：node read.mjs 本地片段.json [--mcp]');
   const info = statSync(file);
-  check(info.isFile() && info.size <= 1024*1024);
+  check(info.isFile() && info.size <= 64*1024*1024, '请选择不超过 64 MiB 的本地 JSON 文件');
   const {id,site,start,end,network,events} = JSON.parse(readFileSync(file,'utf8').replace(/^\uFEFF/, ''));
   check(typeof id === 'string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id));
   check(typeof site === 'string' && /^项目-[a-f0-9]{8}$/i.test(site) && typeof network === 'boolean');
   check(Number.isSafeInteger(start) && Number.isSafeInteger(end) && start>0 && start<=end);
-  check(Array.isArray(events) && events.length>0 && events.length<=1000, '请选取 1 到 1000 条事件');
+  check(Array.isArray(events) && events.length>0, '请选取至少 1 条事件');
   let prev = 0;
   return {id,site,start,end,network,events:events.map(e=>{
     check(Number.isSafeInteger(e.n) && e.n>prev && Number.isSafeInteger(e.t) && e.t>=start && e.t<=end && typeof e.type==='string');
-    const safe = {n:e.n,t:e.t}; prev=e.n;
+    const safe = {n:e.n,t:e.t,...globalThis.evidencePolicy.diagnostics(e)}; prev=e.n;
     const snap = e.snap === true;
     if (typeof e.route === 'string') {
       safe.route = routeTemplate(e.route);
@@ -119,7 +119,7 @@ async function viaKaboom(data) {
   const log = join(dir,'selection.jsonl');
   const batch = i=>`https://evidence.invalid/batch/${Math.floor(i/25)}/`;
   writeFileSync(log,data.events.map((event,i)=>JSON.stringify({timestamp:new Date(event.t).toISOString(),url:batch(i),type:'console',level:'log',message:JSON.stringify(event)})).join('\n')+'\n',{flag:'wx'});
-  const flags = ['--state-dir',dir,'--port',port,'--parallel','--log-file',log,'--max-entries','2000'];
+  const flags = ['--state-dir',dir,'--port',port,'--parallel','--log-file',log,'--max-entries',String(Math.max(2000,data.events.length+100))];
   const child = spawn(exe, flags,{...opts,stdio:['pipe','pipe','ignore']});
   const lines = createInterface({input:child.stdout});
   let seq=0;
@@ -153,12 +153,42 @@ async function viaKaboom(data) {
     check(closed.status===0,'请检查隔离服务端口 '+port);
   }
 }
+function anomalies(events) {
+  const answered = new Set(events.filter(e=>e.type==='response').map(e=>e.req));
+  return events.filter(e=>['notice','error','gap'].includes(e.type) ||
+    (e.type==='response' && (e.business==='失败' || e.status===0 || e.status>=400)) ||
+    (e.type==='request' && !answered.has(e.req)));
+}
+const properties = {
+  offset:{type:'integer',minimum:0,default:0,description:'筛选后列表中的起始位置，从零开始'},
+  limit:{type:'integer',minimum:1,maximum:1000,default:500},
+  anomaliesOnly:{type:'boolean',default:false,description:'只看异常、警告、缺口、失败响应及片段内未配对的请求'}
+};
+function valid(args) {
+  return args && typeof args==='object' && !Array.isArray(args) &&
+    Object.keys(args).every(k=>Object.hasOwn(properties,k)) &&
+    (!('offset' in args) || (Number.isSafeInteger(args.offset) && args.offset>=0)) &&
+    (!('limit' in args) || (Number.isSafeInteger(args.limit) && args.limit>=1 && args.limit<=1000)) &&
+    (!('anomaliesOnly' in args) || typeof args.anomaliesOnly==='boolean');
+}
 async function main(){
   const data=reviewed(process.argv[2]);
-  let cache;
-  const read=async()=>cache??=JSON.stringify(exe ? await viaKaboom(data) : data);
-  if(process.argv[3]!=='--mcp'){console.log(await read());return}
-  const tool={name:'read_test_evidence',description:'只读用户已选择的单个测试片段。按事件编号引用，时间相邻不代表存在因果。',annotations:{readOnlyHint:true,openWorldHint:false},inputSchema:{type:'object',properties:{},additionalProperties:false}};
+  if(process.argv[3]!=='--mcp'){console.log(JSON.stringify(exe ? await viaKaboom(data) : data));return}
+  let issues;
+  async function read(args){
+    const {offset=0,limit=500,anomaliesOnly=false}=args;
+    const list=anomaliesOnly ? (issues??=anomalies(data.events)) : data.events;
+    const events=list.slice(offset,offset+limit);
+    let result={...data,events};
+    if(exe && events.length)result=await viaKaboom(result);
+    // Preserve the original response shape for a single implicit page.
+    if(Object.keys(args).length || list.length>limit){
+      const next=offset+events.length;
+      Object.assign(result,{total:list.length,offset,nextOffset:next<list.length?next:null});
+    }
+    return JSON.stringify(result);
+  }
+  const tool={name:'read_test_evidence',description:'只读已选片段。默认每页 500 条，按 nextOffset 续读。按原编号引用，片段缺少响应不等于请求失败。',annotations:{readOnlyHint:true,openWorldHint:false},inputSchema:{type:'object',properties,additionalProperties:false}};
   for await (const line of createInterface({input:process.stdin})) {
     let q;try{q=JSON.parse(line)}catch{continue}
     if(q?.id==null)continue;
@@ -166,8 +196,8 @@ async function main(){
     if(q.method==='initialize')envelope.result={protocolVersion:'2024-11-05',capabilities:{tools:{}},serverInfo:{name:'test-evidence',version:'1.0'}};
     else if(q.method==='ping')envelope.result={};
     else if(q.method==='tools/list')envelope.result={tools:[tool]};
-    else if(q.method==='tools/call'&&q.params?.name===tool.name&&Object.keys(q.params.arguments??{}).length===0){
-      try{envelope.result={content:[{type:'text',text:await read()}]}}catch{envelope.error={code:-32603,message:'本机 Kaboom 回读失败'}}
+    else if(q.method==='tools/call'&&q.params?.name===tool.name&&valid(q.params.arguments??{})){
+      try{envelope.result={content:[{type:'text',text:await read(q.params.arguments??{})}]}}catch{envelope.error={code:-32603,message:'本机回读失败'}}
     }else envelope.error={code:-32601,message:'该操作未开放'};
     console.log(JSON.stringify(envelope));
   }

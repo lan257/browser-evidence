@@ -1,0 +1,37 @@
+import { handle } from './native.mjs';
+import { copyFileSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import assert from 'node:assert/strict';
+const tmp = mkdtempSync(join(tmpdir(),'native test-')), dir = join(tmp,'extension');
+mkdirSync(dir);
+const crx = readFileSync(process.argv[2] || new URL('../dist/browser-evidence.crx',import.meta.url));
+for (const name of ['capture.js','worker.js','popup.js','popup.css','popup.html']) writeFileSync(join(dir,name),'test');
+const manifest = join(dir,'manifest.json');
+writeFileSync(manifest,JSON.stringify({name:'Browser Evidence 测试留证',manifest_version:3,background:{service_worker:'worker.js'},version:'0.0.1'}));
+const id='p'.repeat(32), config = {id,dir}, args = [`chrome-extension://${id}/`,'--parent-window=0'];
+const check = {op:'check'};
+const test = (m,a=args) => handle(a,config,m,()=>crx);
+const {version} = test(check);
+assert.ok(version);
+const install = {op:'install',version};
+for(const m of [null,{},[],{op:'register'},{op:'install'}, {...check,path:dir},{...install,url:'https://example.invalid'}, {...install,command:'test'},{...install,version:'2.3.4;'}, {...install,version:'0.0.2'}]) assert.equal(test(m).ok,false);
+for(const a of [[],['https://example.invalid/'],[args[0]+'?'],[args[0],'extra']]) assert.equal(test(install,a).ok,false);
+assert.equal(handle(args,config,install,()=>crx.subarray(0,120)).ok,false);
+assert.equal(JSON.parse(readFileSync(manifest)).version,'0.0.1');
+assert.deepEqual(test(install),{ok:true,version});
+assert.equal(JSON.parse(readFileSync(manifest)).version,version);
+assert.equal(test(install).ok,false);
+for(const name of ['native.mjs','update.mjs']) copyFileSync(new URL(name,import.meta.url),join(tmp,name));
+writeFileSync(join(tmp,'config.json'),'\uFEFF'+JSON.stringify(config));
+function ipc(bytes,source=args){
+  const result=spawnSync(process.execPath,[join(tmp,'native.mjs'),...source],{input:bytes,timeout:5000});
+  assert.equal(result.status,0,result.stderr?.toString());
+  assert.equal(result.stdout.readUInt32LE(0),result.stdout.length-4);
+  const reply=JSON.parse(result.stdout.subarray(4));
+  assert.equal(reply.ok,false); assert(!reply.error.includes(tmp));
+}
+const frame = v=>{const b=Buffer.from(JSON.stringify(v)),n=Buffer.alloc(4);n.writeUInt32LE(b.length);return Buffer.concat([n,b]);};
+ipc(frame(check),[]);ipc(frame({...install,dir}));ipc(Buffer.alloc(4));ipc(Buffer.from([255,255,255,255]));ipc(frame(check).subarray(0,7));
+console.log('PASS Native Messaging framing, origin, strict operations, signed check, install, tamper, no reinstallation');

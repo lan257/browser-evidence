@@ -77,7 +77,7 @@ async function fixture() {
       const slow = req.url.includes('slow'), failed = req.url.includes('fail');
       setTimeout(() => {
         res.writeHead(failed ? 500 : 200, {'Content-Type':'application/json'});
-        res.end(JSON.stringify({code: slow ? 500 : 200, secret:'SECRET'}));
+        res.end(JSON.stringify({code: slow ? 403 : 200, msg:slow ? '权限不足 SECRET' : 'SECRET', secret:'SECRET'}));
       }, slow ? 650 : 10);
       return;
     }
@@ -85,7 +85,7 @@ async function fixture() {
     res.end(`<!doctype html><title>Dashboard</title>
       <button id="save" onclick="for(const k of ['slow','fast','fail'])fetch('/api/users/987654321?'+k+'&q=SECRET',{method:'POST',body:'SECRET'})">保存</button>
       <input id="name" placeholder="姓名"><input type="password"><input id="otp" placeholder="验证码">
-      <button id="bug" onclick="throw new TypeError('SECRET')">提交</button><button id="noop">确定</button>
+      <button id="bug" onclick="throw new TypeError('权限不足 SECRET')">提交</button><button id="noop">确定</button>
       <span id="custom" aria-label="展开列表">+</span><table><tbody><tr id="row"><td>示例A</td><td>第二列</td></tr></tbody></table>`);
   });
   await new Promise((ok, no) => server.once('error', no).listen(0, '127.0.0.1', ok));
@@ -104,7 +104,7 @@ function readBack(packet) {
   const input = join(root, 'packet.json');
   fs.writeFileSync(input, JSON.stringify(packet));
   const reader = fileURLToPath(new URL('./bridge/read.mjs', import.meta.url));
-  const result = execFileSync(process.execPath, [reader, input], {encoding:'utf8', timeout:25000});
+  const result = execFileSync(process.execPath, [reader, input], {encoding:'utf8', timeout:25000, maxBuffer:8*1024*1024});
   assert.deepEqual(JSON.parse(result), packet);
 }
 
@@ -121,6 +121,11 @@ try {
     return fs.existsSync(portFile) && Number(fs.readFileSync(portFile,'utf8').split('\n')[0]);
   }, 'Chrome for Testing startup');
   const browser = await open(await (await fetch(`http://127.0.0.1:${port}/json/version`)).json());
+  // Match the unpacked install prerequisite in the disposable test profile only.
+  const management=await browser('Target.createTarget',{url:'chrome://extensions/',background:true});
+  const toolsPage=await open(await target(t=>t.id===management.targetId));
+  await until(()=>toolsPage.ev(`!!document.querySelector('extensions-manager')?.shadowRoot?.querySelector('extensions-toolbar')?.shadowRoot?.querySelector('#devMode')`),'extensions toolbar');
+  await toolsPage.ev(`(()=>{const toggle=document.querySelector('extensions-manager').shadowRoot.querySelector('extensions-toolbar').shadowRoot.querySelector('#devMode');if(!toggle.checked)toggle.click()})()`);
   const p = await open(await target(t => t.url === url));
   await target(t => t.url.startsWith(`chrome-extension://${id}/`) && t.type === 'service_worker');
   await p('Target.createTarget', {url:`chrome-extension://${id}/popup.html`,background:true});
@@ -129,9 +134,23 @@ try {
   await until(() => pop.ev(`typeof activeTab === 'function' && typeof render === 'function'`), 'popup');
   assert.equal(await pop.ev(`document.getElementById('version').textContent`), 'v' + manifest.version);
   if (!manifest.update_url) {
-    await pop.ev(`document.getElementById('checkUpdate').click()`);
-    assert.match(await pop.ev(`document.getElementById('updateResult').textContent`), /手动/);
-    console.log('PASS unpacked update guidance');
+    // Exercise the popup without contacting GitHub or changing a real browser profile.
+    const next = (Number(manifest.version.split('.')[0])+1)+'.0.0';
+    await pop.ev(`(()=>{
+      const original = window.fetch;
+      window.fetch = async (input,init) => {
+        const u = new URL(input.url || input, location.href);
+        if (u.origin === location.origin) return original.call(window,input,init);
+        window.updateProbe = u.origin + u.pathname;
+        return Response.json({tag_name:'v${next}',html_url:'https://github.com/lan257/browser-evidence/releases/tag/v${next}'});
+      };
+      window.restoreFetch = ()=>{window.fetch=original};
+      document.getElementById('checkUpdate').click();
+    })()`);
+    await until(() => pop.ev(`document.getElementById('updateResult').textContent.includes('${next}')`), 'new release available');
+    assert.equal(await pop.ev('window.updateProbe'), 'https://api.github.com/repos/lan257/browser-evidence/releases/latest');
+    await pop.ev('window.restoreFetch()');
+    console.log('PASS unpacked release check with simulated GitHub response');
   }
   const msg = (op, extra = {}) => pop.ev(`chrome.runtime.sendMessage(${JSON.stringify({op,...extra})})`);
   const state = () => msg('state');
@@ -195,6 +214,10 @@ try {
     assert.equal(r.status, r.req === 3 ? 500 : 200);
     assert.equal(r.business, ['','失败','成功','未知'][r.req]);
   }
+  const deniedResponse = responses.find(r => r.req === 1);
+  assert.equal(deniedResponse.code, 403);
+  assert.equal(deniedResponse.hint, '权限不足');
+  assert(!responses.some(r => r.req !== 1 && r.hint));
   assert(events.some(e => e.type === 'page' && e.route === '/dashboard' && e.title === 'Dashboard'));
   console.log('PASS clock skew, concurrent request pairing, business classification, template path and page');
   await click('bug');
@@ -206,7 +229,7 @@ try {
       el.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
     }
     history.pushState({},'', '/orders/987654321?secret=SECRET');
-    for(const [level,text] of [['error','错误'],['warning','警告']]){
+    for(const [level,text] of [['error','权限不足'],['warning','警告']]){
       const node=document.createElement('div');node.className='el-message--'+level;
       node.setAttribute('role','alert');node.textContent=text+' SECRET';document.body.append(node);
     }
@@ -214,7 +237,15 @@ try {
   await recorded(ev => ev.some(e => e.label === '展开列表') && ev.some(e => e.label === '提交') && ev.some(e => e.level === 'warning'));
   st = await ui('mark');
   const ev = st.sessions[0].events;
-  assert(ev.some(e => e.kind === 'TypeError'));
+  const thrown = ev.find(e => e.kind === 'TypeError');
+  assert.equal(thrown?.hint, '权限不足');
+  assert(thrown.frames?.length > 0 && thrown.frames.length <= 3);
+  for (const frame of thrown.frames) {
+    assert(frame.source.startsWith('/') && !/[?#]/.test(frame.source));
+    assert(Number.isInteger(frame.line) && Number.isInteger(frame.column));
+  }
+  assert(ev.some(e => e.type === 'notice' && e.level === 'error' && e.hint === '权限不足'));
+  console.log('PASS sanitized error frames, notice hints and business codes');
   assert(ev.some(e => e.route === '/orders/:id'));
   for (const level of ['error','warning']) assert(ev.some(e => e.type === 'notice' && e.level === level));
   assert(ev.some(e => e.type === 'input' && e.label === '姓名' && e.value === '测试用户'));
@@ -313,13 +344,25 @@ try {
   })`);
   await click('noop');
   await recorded(ev => ev.at(-1).label === '确定');
-  st = await msg('stop');
+  await pop.ev(`send('state')`);
+  st = await ui('stop');
   checkStopped(st, '手动结束');
   const long = st.sessions[0];
   assert(long.end-long.start >= 3600000 && long.events.length >= 1802);
   assert(long.events.every((e,i) => e.n === i+1 && (!i || e.t >= long.events[i-1].t)));
+  await until(() => pop.ev(`state.sessions[0]?.id==='${long.id}' && !!state.sessions[0].end`), 'long session persisted in popup');
+  await pop.ev(`render(true);document.getElementById('preview').click()`);
+  const large = await preview();
+  assert.equal(large.id, long.id);
+  assert.deepEqual(large.events, long.events);
+  await pop.ev(`document.getElementById('saveFile').click()`);
+  const largeFile = join(root, `evidence-${large.id}-${large.start}.json`);
+  await until(() => fs.existsSync(largeFile), 'full JSON download above 1000 events');
+  const downloaded = JSON.parse(fs.readFileSync(largeFile,'utf8'));
+  assert.deepEqual(downloaded, large);
+  readBack(downloaded);
   await msg('clear',{id:long.id});
-  console.log('PASS simulated hour, 1800 seeded entries, real append and stop');
+  console.log('PASS simulated hour, 1800 seeded entries, real append, stop, full download and bridge roundtrip');
   await msg('start',{tab,network:true});
   await click('noop');
   const before = (await recorded(ev => ev.some(e => e.type === 'click'))).last;
@@ -342,6 +385,63 @@ try {
   assert(!JSON.stringify(await pop.ev('chrome.storage.local.get(null)')).includes('SECRET'));
   assert(!(await pop.ev('document.body.innerText')).includes('SECRET'));
   console.log('PASS no request, expiry, quota failure and recovery, minimal mode and tab close');
+  if (!manifest.update_url) {
+    // Replace only the test copy on disk. The background worker must really restart with the new version.
+    const isWorker = t => t.type === 'service_worker' && t.url.startsWith(`chrome-extension://${id}/`);
+    const beforeInstall = await target(isWorker);
+    const [major, minor] = manifest.version.split('.').map(Number);
+    const stagedVersion = `${major}.${minor+1}.0`;
+    const staging = join(root, 'native-staging');
+    fs.cpSync(dir, staging, {recursive:true});
+    fs.writeFileSync(join(staging,'manifest.json'), JSON.stringify({...manifest,version:stagedVersion}));
+    // Mock only the network and OS-host boundaries. Hold the host reply until Node has installed
+    // the staged package into this test's isolated copy. The actual popup must initiate reload.
+    await pop.ev(`send('state')`);
+    await until(() => pop.ev(`!state.active && !document.getElementById('checkUpdate').disabled`), 'idle update UI');
+    await pop.ev(`(()=>{
+      const original = window.fetch;
+      window.fetch = async (input,init) => {
+        const u = new URL(input.url || input,location.href);
+        if (u.origin === location.origin) return original.call(window,input,init);
+        if (u.origin + u.pathname !== 'https://api.github.com/repos/lan257/browser-evidence/releases/latest') throw Error('unexpected external request');
+        return Response.json({tag_name:'v${stagedVersion}',html_url:'https://github.com/lan257/browser-evidence/releases/tag/v${stagedVersion}'});
+      };
+      window.confirm=()=>true;
+      window.nativeCalls=[];
+      const mockHost=(host,msg,done)=>new Promise(resolve=>{
+        window.nativeCalls.push({host,msg});
+        window.finishInstall=reply=>{if(typeof done==='function')done(reply);resolve(reply)};
+      });
+      chrome.runtime.sendNativeMessage=mockHost;
+      if(chrome.runtime.sendNativeMessage!==mockHost)throw Error('native host fixture unavailable');
+      document.getElementById('checkUpdate').click();
+    })()`);
+    await until(() => pop.ev(`document.getElementById('updateResult').textContent.includes('${stagedVersion}') && !document.getElementById('installUpdate').hidden && !document.getElementById('installUpdate').disabled`), 'installable native update');
+    await pop.ev(`document.getElementById('installUpdate').click()`);
+    await until(() => pop.ev('window.nativeCalls.length'), 'native install message');
+    assert.deepEqual(await pop.ev('window.nativeCalls'), [{host:'xyz.zephinity.browser_evidence', msg:{op:'install',version:stagedVersion}}]);
+    fs.cpSync(staging,dir,{recursive:true,force:true});
+    await pop.ev(`setTimeout(()=>window.finishInstall({ok:true,version:'${stagedVersion}'}),50);true`);
+    const wakeAfterReload=async old=>{
+      await until(async()=>!(await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).some(t=>t.id===old.id),'previous worker shutdown');
+      await wait(400);
+      await browser('Target.createTarget',{url:`chrome-extension://${id}/popup.html`,background:true});
+      await until(()=>toolsPage.ev(`chrome.developerPrivate.getExtensionsInfo({includeDisabled:true}).then(list=>list.some(x=>x.id==='${id}'&&x.state==='ENABLED'))`),'extension enabled');
+      return target(isWorker);
+    };
+    const prev = await wakeAfterReload(beforeInstall);
+    const installed = await open(prev);
+    assert.equal(await installed.ev('chrome.runtime.getManifest().version'), stagedVersion);
+    assert.deepEqual(await installed.ev(`chrome.storage.local.get('sessions').then(r=>r.sessions[0])`), st.sessions[0]);
+    console.log('PASS simulated Native Messaging host, real install-button reload and retained session');
+    const version = `${major}.${minor+2}.0`;
+    fs.writeFileSync(file, JSON.stringify({...manifest,version}));
+    await browser('Target.createTarget', {url:`chrome-extension://${id}/popup.html`,background:true});
+    const restarted = await open(await wakeAfterReload(prev));
+    assert.equal(await restarted.ev('chrome.runtime.getManifest().version'), version);
+    assert.equal(await restarted.ev(`chrome.storage.local.get('sessions').then(r=>r.sessions[0]?.id)`), st.sessions[0].id);
+    console.log('PASS unpacked disk update, real extension reload and retained history');
+  }
 } finally {
   for (const ws of sockets) ws.close();
   child?.kill();

@@ -4,10 +4,57 @@ const operations = ['start','pause','resume','mark','stop','clear'];
 const titles = {click:'点击',contextmenu:'右键',input:'输入',key:'按键',change:'变更',submit:'提交',error:'前端异常',page:'页面',notice:'页面提示',request:'请求',response:'响应',mark:'⚑ 问题标记',gap:'记录缺口',start:'开始',stop:'结束',pause:'暂停',resume:'恢复'};
 const manifest = chrome.runtime.getManifest();
 $('version').textContent='v'+manifest.version;
-const manualUpdate='解压版需手动升级。请到发布页核对版本，结束记录后用新版替换原扩展目录，再到扩展管理页重新加载。';
+const host='xyz.zephinity.browser_evidence';
+let candidate='', installing=false;
+const validVersion=v=>typeof v==='string'&&/^\d{1,5}(\.\d{1,5}){1,3}$/.test(v)&&v.split('.').every(n=>Number(n)<=65535);
+const rank=v=>v.split('.').concat('0','0','0').slice(0,4).reduce((a,b)=>a*65536n+BigInt(b),0n);
+async function reloadIfReady(){
+  if(manifest.update_url||state.active||busy||installing||!Array.isArray(state.sessions))return false;
+  try{
+    const disk=await (await fetch(chrome.runtime.getURL('manifest.json'),{cache:'no-store'})).json();
+    if(disk.name!==manifest.name||!validVersion(disk.version)||rank(disk.version)<=rank(manifest.version))return false;
+    if((await chrome.runtime.sendMessage({op:'state'})).active||busy)return false;
+    $('updateResult').textContent='新版已就绪，正在重新加载…';chrome.runtime.reload();return true;
+  }catch{return false}
+}
+async function checkUnpacked(){
+  if(await reloadIfReady())return;
+  let latest;
+  try{
+    const r=await fetch('https://api.github.com/repos/lan257/browser-evidence/releases/latest',{credentials:'omit',cache:'no-store',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(10000)});
+    if(!r.ok)throw Error();latest=(await r.json()).tag_name.replace(/^v/,'');
+    if(!validVersion(latest))throw Error();
+  }catch{
+    const reply=await chrome.runtime.sendNativeMessage(host,{op:'check'});
+    if(!reply?.ok||!validVersion(reply.version))throw Error();latest=reply.version;
+  }
+  if(rank(latest)>rank(manifest.version)){
+    candidate=latest;$('installUpdate').hidden=false;$('installUpdate').textContent='立即更新至 v'+latest;
+    $('updateResult').textContent=`发现新版 ${latest}。点击后由本机助手验签安装并重新加载，请保持弹窗打开。`;
+  }else $('updateResult').textContent=`已是最新版本 v${manifest.version}。`;
+}
+$('installUpdate').onclick=async()=>{
+  if(!candidate||busy||installing||state.active)return;
+  const result=$('updateResult');installing=true;
+  $('start').disabled=$('checkUpdate').disabled=$('installUpdate').disabled=true;
+  result.textContent='正在下载并核验签名，请保留弹窗…';
+  try{
+    if((await chrome.runtime.sendMessage({op:'state'})).active){result.textContent='请先结束记录。';return}
+    const reply=await chrome.runtime.sendNativeMessage(host,{op:'install',version:candidate});
+    if(!reply?.ok||reply.version!==candidate){result.textContent=reply?.error||'未确认版本，请重新检查更新。';return}
+    if((await chrome.runtime.sendMessage({op:'state'})).active){result.textContent='已安装，结束记录后再打开弹窗生效。';return}
+    result.textContent='安装完成，正在重新加载…';chrome.runtime.reload();
+  }catch{result.textContent='未连接到更新助手。请先为当前安装目录配置助手，再重试。';$('helper').hidden=false}
+  finally{installing=false;$('checkUpdate').disabled=$('installUpdate').disabled=false;$('start').disabled=!tab?.origin||busy}
+};
 $('checkUpdate').onclick=async()=>{
   const result=$('updateResult');
-  if(!manifest.update_url){result.textContent=manualUpdate;return}
+  candidate='';$('installUpdate').hidden=$('helper').hidden=true;
+  if(!manifest.update_url&&!state.active){
+    $('checkUpdate').disabled=true;result.textContent='正在查询最新发行版…';
+    try{await checkUnpacked()}catch{result.textContent='未能读取最新版本，请检查网络或打开发布页。';$('helper').hidden=false}
+    finally{$('checkUpdate').disabled=false}return;
+  }
   if(state.active){result.textContent='请先结束记录，再检查更新。';return}
   $('checkUpdate').disabled=true;
   result.textContent='正在通过浏览器检查更新…';
@@ -55,7 +102,10 @@ function describe(e){
   const info=[titles[e.type]||'事件',req,e.method,e.path,e.role,e.label,e.kind];
   if(e.type==='notice')info.push(e.level==='warning'?'警告':'错误');
   if(e.title||e.route)info.push([e.title,e.route].filter(Boolean).join(' '));
-  if(e.line)info.push('行 '+e.line);
+  if(e.line)info.push('行 '+e.line+(e.column?' 列 '+e.column:''));
+  if(e.code!=null)info.push('业务码 '+e.code);
+  if(e.hint)info.push(e.hint);
+  if(e.frames?.length)info.push(e.frames.map(f=>`${f.source}:${f.line}:${f.column}`).join(' ← '));
   if(e.x!=null)info.push('('+e.x+','+e.y+')');
   if(e.type==='input'||(e.type==='change'&&e.inputType))info.push(e.inputType,e.redacted?'[已屏蔽]':(e.value!=null?'“'+e.value+'”':''),e.checked!=null?'选中='+e.checked:'');
   if(e.type==='key')info.push(e.key,[e.ctrl?'Ctrl':'',e.alt?'Alt':'',e.shift?'Shift':'',e.meta?'Meta':''].filter(Boolean).join('+'));
@@ -110,7 +160,7 @@ function review(){
     else if(!bad.length&&!warnings.length&&!unmatched.length)summary.push('未发现明确异常，HTTP 成功时仍需核对业务结果。');
     if(warnings.length)summary.push(`页面警告 ${warnings.length} 条，最近 #${warnings.at(-1).n}。`);
     if(unmatched.length)summary.push(`${unmatched.length} 个请求未匹配到响应（${unmatched.slice(0,3).map(e=>'R'+e.req).join('、')}${unmatched.length>3?'…':''}），可能仍在等待或记录中断。`);
-    if(events.length>1000)summary.push('保存 JSON 前请缩短时段至 1000 条以内。');
+    if(events.length>1000)summary.push('长会话可完整保存，建议下载 JSON 后分页阅读。');
     summary.push('时间相邻不代表存在因果关系。');
   }
   $('summary').textContent=summary.join('');$('summary').classList.toggle('warn',!!(bad.length||warnings.length||unmatched.length||gap||!events));
@@ -131,7 +181,8 @@ function render(preferLatest=false){
   $('setup').hidden=!!active;$('controls').hidden=!active;
   $('pause').hidden=!!state.paused;$('resume').hidden=!state.paused;$('mark').disabled=!!state.paused;
   $('scope').textContent=active?active.site+' · 当前记录范围':tab?.origin||'请在 HTTP 或 HTTPS 网页中开始';
-  $('start').disabled=!tab?.origin||busy;
+  $('start').disabled=!tab?.origin||busy||installing;
+  $('installUpdate').disabled=!!active||installing;
   const health=active?`开始 ${fmt(active.start)} · ${active.events.length} 条 · ${active.network?'请求已启用':'无网络采集'}${active.snapshot?' · 详细快照':''}`:latest?.end?`${latest.reason||'已结束'} ${fmt(latest.end)} · ${latest.events.length} 条`:'';
   $('health').textContent=[health,state.last?'最后保存 '+fmt(state.last):''].filter(Boolean).join(' · ');
   alertText(state.error);
@@ -198,7 +249,7 @@ $('preview').onclick=()=>{if(slice){$('packet').value=JSON.stringify(slice,null,
 $('cancel').onclick=closePreview;
 $('saveFile').onclick=()=>{
   if(!slice||$('export').hidden)return;
-  if(slice.events.length>1000){$('result').textContent='请缩短时段，单个片段最多 1000 条';return}
+  if(!$('packet').value)return;
   const a=document.createElement('a');
   a.download=`evidence-${slice.id}-${slice.start}.json`;
   a.href=URL.createObjectURL(new Blob([$('packet').value],{type:'application/json'}));
@@ -210,4 +261,4 @@ $('copy').onclick=async()=>{
   try{await navigator.clipboard.writeText($('packet').value);$('result').textContent='已复制'}
   catch{$('packet').select();$('result').textContent='请按 Ctrl+C 复制'}
 };
-(async()=>{try{tab=await activeTab()}catch{tab=null}await send('state');setInterval(()=>{if(!document.hidden&&!busy)send('state')},1500)})();
+(async()=>{try{tab=await activeTab()}catch{tab=null}await send('state');await reloadIfReady();setInterval(()=>{if(!document.hidden&&!busy)send('state')},1500)})();
